@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ход конём — обход доски 8×8</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    min-height:100dvh;
+    padding:clamp(10px,1.6vw,20px);
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:radial-gradient(circle at 20% 0%,#243049 0%,#141821 60%);
+    color:#e9edf5;
+    display:flex;justify-content:center;
+  }
+  .app{width:100%;max-width:1200px}
+
+  /* ---------- раскладка ---------- */
+  .layout{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(280px,360px);
+    gap:clamp(14px,2vw,24px);
+    align-items:start;
+  }
+  .col-board{min-width:0}
+  .col-side{min-width:0}
+
+  @media (max-width:900px){
+    .layout{grid-template-columns:minmax(0,1fr)}
+    .col-board{order:1}
+    .col-side{order:2}
+  }
+
+  .panel{
+    background:#1b2231;border:1px solid #2b3549;border-radius:12px;
+    padding:clamp(10px,1.2vw,14px);
+    box-shadow:0 6px 20px rgba(0,0,0,.25);
+  }
+  .status{
+    display:flex;flex-wrap:wrap;gap:6px 22px;
+    margin-bottom:10px;
+    font-size:clamp(12px,1.1vw,14px);color:#b9c4d6;
+  }
+  .status b{color:#fff;font-size:clamp(14px,1.3vw,16px);font-variant-numeric:tabular-nums}
+
+  /* ---------- доска: по высоте вписана в экран ---------- */
+  .board{
+    width:min(100%, calc(100dvh - 180px));
+    aspect-ratio:1 / 1;
+    margin:0 auto;
+    display:grid;
+    grid-template-columns:repeat(8,1fr);
+    grid-template-rows:repeat(8,1fr);
+    border:4px solid #0b0e14;border-radius:8px;overflow:hidden;
+    box-shadow:0 12px 30px rgba(0,0,0,.5);
+    user-select:none;
+    container-type:inline-size;   /* для cqw в цифрах */
+  }
+  .cell{
+    position:relative;display:flex;align-items:center;justify-content:center;
+    cursor:pointer;transition:box-shadow .12s,filter .12s;
+  }
+  .cell.light{background:#f0d9b5}
+  .cell.dark{background:#b58863}
+  .cell:hover{filter:brightness(1.08)}
+
+  .cell .num{
+    position:relative;z-index:2;
+    font-weight:800;
+    line-height:1;
+    color:#101827;
+    font-variant-numeric:tabular-nums;
+    font-size:16px;
+    font-size:clamp(9px,5cqw,32px);   /* масштабируется вместе с доской */
+    text-shadow:0 1px 0 rgba(255,255,255,.6);
+  }
+  .cell.visited::before{
+    content:'';position:absolute;inset:3%;border-radius:50%;
+    background:rgba(255,255,255,.88);
+    box-shadow:0 1px 3px rgba(0,0,0,.28);
+  }
+  .cell.current{box-shadow:inset 0 0 0 3px #ffb703}
+  .cell.current::before{background:rgba(255,214,102,.97)}
+  .cell.hint::after{
+    content:'';position:absolute;left:50%;top:50%;
+    width:22%;height:22%;border-radius:50%;
+    transform:translate(-50%,-50%);
+    background:rgba(45,206,120,.9);box-shadow:0 0 10px rgba(45,206,120,.9);
+    animation:pulse .8s infinite alternate;
+  }
+  @keyframes pulse{
+    from{transform:translate(-50%,-50%) scale(.75);opacity:.65}
+    to{transform:translate(-50%,-50%) scale(1.15);opacity:1}
+  }
+  .cell.bad{box-shadow:inset 0 0 0 4px #ff4d4d,0 0 20px rgba(255,77,77,.9)}
+
+  /* ---------- управление ---------- */
+  .controls{
+    display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;
+    margin-top:12px;font-size:12px;color:#b9c4d6;
+  }
+  button{
+    font:inherit;cursor:pointer;border-radius:8px;border:1px solid #3a465e;
+    background:#26314a;color:#e9edf5;padding:8px 14px;font-size:13px;
+    transition:background .15s,border-color .15s;
+  }
+  button:hover{background:#31405e;border-color:#4b5b7a}
+  button.primary{background:#2f6feb;border-color:#2f6feb;color:#fff}
+  button.primary:hover{background:#3f7dff}
+  button.danger{background:#3a2230;border-color:#5a2b3c;color:#ffb3c0}
+  button.danger:hover{background:#4a2a3c}
+
+  .message{
+    padding:12px 14px;border-radius:10px;background:#161d29;
+    border:1px solid #2b3549;font-size:clamp(13px,1.1vw,14px);
+    line-height:1.45;color:#cfd8e6;min-height:48px;
+  }
+  .message.ok{border-color:#2e7d4f;background:#16281f;color:#b8f0cd}
+  .message.fail{border-color:#8c3b3b;background:#2a1717;color:#ffc0c0}
+
+  .save-form{
+    display:flex;flex-wrap:wrap;gap:10px;align-items:center;
+    margin-top:12px;padding:12px;border-radius:10px;
+    background:#16202f;border:1px dashed #3a465e;
+  }
+  .save-form[hidden]{display:none}
+  .save-form input{
+    font:inherit;padding:8px 10px;border-radius:8px;
+    border:1px solid #3a465e;background:#0f1725;color:#e9edf5;
+    min-width:150px;flex:1 1 150px;
+  }
+  .save-form input:focus{outline:2px solid #2f6feb;outline-offset:1px}
+
+  h2{font-size:16px;margin:0 0 10px;color:#cfd8e6}
+  .table-wrap{overflow-x:auto}
+  table.records{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
+  table.records th,table.records td{padding:6px 8px;text-align:left;
+    border-bottom:1px solid #263041}
+  table.records th{color:#8ea0bb;font-weight:600;font-size:11px;
+    text-transform:uppercase;letter-spacing:.5px}
+  table.records td:first-child{color:#8ea0bb;width:26px}
+  table.records tr.top1 td{color:#ffd166;font-weight:700}
+  .empty{color:#8ea0bb;text-align:center;padding:14px 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="layout">
+    <div class="col-board">
+      <div class="panel">
+        <div class="status">
+          <div>Ходов: <b id="movesCount">0 / 64</b></div>
+          <div>Время: <b id="timer">00:00.0</b></div>
+        </div>
+        <div id="board" class="board"></div>
+        <div class="controls">
+          <button id="newGameBtn" class="primary">Новая игра</button>
+          <label><input type="checkbox" id="hints"> подсказывать ходы</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-side">
+      <div id="message" class="message">
+        Кликните по любой клетке, чтобы поставить коня и начать партию.
+      </div>
+
+      <div id="saveForm" class="save-form" hidden>
+        <label for="nameInput">Фамилия:</label>
+        <input id="nameInput" type="text" maxlength="20" placeholder="Иванов" autocomplete="off">
+        <button id="saveBtn" class="primary">В таблицу рекордов</button>
+        <button id="skipBtn">Не сохранять</button>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <h2>Таблица рекордов</h2>
+        <div class="table-wrap">
+          <table class="records">
+            <thead>
+              <tr>
+                <th>#</th><th>Фамилия</th><th>Клеток</th>
+                <th>Время</th><th>Итог</th><th>Дата</th>
+              </tr>
+            </thead>
+            <tbody id="recBody"></tbody>
+          </table>
+        </div>
+        <div style="margin-top:12px">
+          <button id="clearBtn" class="danger">Очистить рекорды</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const N = 8;
+  const TOTAL = N * N;
+  const KNIGHT = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+  const REC_KEY  = 'knightTour.records.v1';
+  const NAME_KEY = 'knightTour.name';
+
+  const boardEl   = document.getElementById('board');
+  const movesEl   = document.getElementById('movesCount');
+  const timerEl   = document.getElementById('timer');
+  const msgEl     = document.getElementById('message');
+  const hintsEl   = document.getElementById('hints');
+  const formEl    = document.getElementById('saveForm');
+  const nameInput = document.getElementById('nameInput');
+  const recBody   = document.getElementById('recBody');
+
+  let cells = [];
+  let board = [];
+  let moves = 0;
+  let pos = null;
+  let started = false;
+  let finished = false;
+  let startTs = 0;
+  let timerId = null;
+  let pending = null;
+
+  function fmt(ms) {
+    ms = Math.max(0, ms);
+    const m = Math.floor(ms / 60000);
+    const s = Math.floor(ms % 60000 / 1000);
+    const d = Math.floor(ms % 1000 / 100);
+    return String(m).padStart(2, '0') + ':' +
+           String(s).padStart(2, '0') + '.' + d;
+  }
+
+  function esc(str) {
+    return String(str).replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function statusText(s) {
+    return s === 'win' ? 'Победа' : s === 'dead' ? 'Тупик' : 'Ошибка';
+  }
+
+  function legalMoves(r, c) {
+    const res = [];
+    for (const [dr, dc] of KNIGHT) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < N && nc >= 0 && nc < N && board[nr][nc] === 0) {
+        res.push([nr, nc]);
+      }
+    }
+    return res;
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    cells = [];
+    for (let r = 0; r < N; r++) {
+      const row = [];
+      for (let c = 0; c < N; c++) {
+        const el = document.createElement('div');
+        el.className = 'cell ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+        el.title = 'Клетка ' + String.fromCharCode(97 + c) + (8 - r);
+        const num = document.createElement('span');
+        num.className = 'num';
+        el.appendChild(num);
+        el.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(el);
+        row.push(el);
+      }
+      cells.push(row);
+    }
+  }
+
+  function render() {
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = cells[r][c];
+        const v = board[r][c];
+        el.classList.toggle('visited', v > 0);
+        el.classList.toggle('current', !!pos && pos.r === r && pos.c === c);
+        el.classList.remove('hint');
+        el.firstChild.textContent = v > 0 ? String(v) : '';
+      }
+    }
+    if (hintsEl.checked && started && !finished && pos) {
+      for (const [r, c] of legalMoves(pos.r, pos.c)) {
+        cells[r][c].classList.add('hint');
+      }
+    }
+  }
+
+  function updateStatus() {
+    movesEl.textContent = moves + ' / ' + TOTAL;
+  }
+
+  function newGame() {
+    board = Array.from({ length: N }, () => Array(N).fill(0));
+    moves = 0;
+    pos = null;
+    started = false;
+    finished = false;
+    pending = null;
+
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    timerEl.textContent = '00:00.0';
+    updateStatus();
+
+    msgEl.className = 'message';
+    msgEl.textContent = 'Кликните по любой клетке, чтобы поставить коня и начать партию.';
+    formEl.hidden = true;
+
+    render();
+  }
+
+  function onCellClick(r, c) {
+    if (finished) return;
+
+    if (!started) { startGame(r, c); return; }
+
+    const dr = r - pos.r, dc = c - pos.c;
+    const isKnight = KNIGHT.some(([a, b]) => a === dr && b === dc);
+
+    if (!isKnight || board[r][c] !== 0) {
+      wrongMove(r, c);
+      return;
+    }
+
+    board[r][c] = ++moves;
+    pos = { r, c };
+    render();
+    updateStatus();
+
+    if (moves === TOTAL) { finish('win'); return; }
+    if (legalMoves(r, c).length === 0) { finish('dead'); return; }
+
+    msgEl.className = 'message';
+    msgEl.textContent = 'Ходов сделано: ' + moves + '. Продолжайте обход.';
+  }
+
+  function startGame(r, c) {
+    started = true;
+    board[r][c] = ++moves;
+    pos = { r, c };
+    updateStatus();
+    render();
+
+    startTs = performance.now();
+    timerId = setInterval(() => {
+      timerEl.textContent = fmt(performance.now() - startTs);
+    }, 100);
+
+    msgEl.className = 'message';
+    msgEl.textContent = 'Конь поставлен. Ходите буквой «Г», каждая клетка — только один раз.';
+
+    if (legalMoves(r, c).length === 0) finish('dead');
+  }
+
+  function wrongMove(r, c) {
+    const el = cells[r][c];
+    el.classList.add('bad');
+    setTimeout(() => el.classList.remove('bad'), 500);
+    finish('error');
+  }
+
+  function finish(kind) {
+    finished = true;
+    if (timerId) { clearInterval(timerId); timerId = null; }
+
+    const time = performance.now() - startTs;
+    timerEl.textContent = fmt(time);
+    updateStatus();
+    render();
+
+    let text;
+    if (kind === 'win') {
+      text = 'Победа! Все 64 клетки пройдены за ' + fmt(time) + '.';
+      msgEl.className = 'message ok';
+    } else if (kind === 'dead') {
+      text = 'Тупик: ходов больше нет. Пройдено клеток: ' + moves +
+             ' из 64. Время: ' + fmt(time) + '. Результат зафиксирован.';
+      msgEl.className = 'message fail';
+    } else {
+      text = 'Ошибочный ход! Результат зафиксирован — пройдено клеток: ' + moves +
+             ' из 64, время: ' + fmt(time) + '.';
+      msgEl.className = 'message fail';
+    }
+    msgEl.textContent = text;
+
+    pending = { moves, time: Math.round(time), kind };
+    showSaveForm();
+  }
+
+  function loadRecords() {
+    try {
+      const raw = localStorage.getItem(REC_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function renderRecords() {
+    const list = loadRecords()
+      .slice()
+      .sort((a, b) => (b.moves - a.moves) || (a.time - b.time))
+      .slice(0, 10);
+
+    recBody.innerHTML = '';
+    if (!list.length) {
+      recBody.innerHTML = '<tr><td colspan="6" class="empty">Пока нет результатов</td></tr>';
+      return;
+    }
+    list.forEach((rec, i) => {
+      const tr = document.createElement('tr');
+      if (i === 0) tr.className = 'top1';
+      tr.innerHTML =
+        '<td>' + (i + 1) + '</td>' +
+        '<td>' + esc(rec.name) + '</td>' +
+        '<td>' + rec.moves + '</td>' +
+        '<td>' + fmt(rec.time) + '</td>' +
+        '<td>' + statusText(rec.status) + '</td>' +
+        '<td>' + esc(rec.date) + '</td>';
+      recBody.appendChild(tr);
+    });
+  }
+
+  function showSaveForm() {
+    nameInput.value = localStorage.getItem(NAME_KEY) || '';
+    formEl.hidden = false;
+    setTimeout(() => nameInput.focus(), 0);
+  }
+
+  function saveRecord() {
+    if (!pending) return;
+    const name = (nameInput.value.trim() || 'Аноним').slice(0, 20);
+    try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+
+    const list = loadRecords();
+    list.push({
+      name: name,
+      moves: pending.moves,
+      time: pending.time,
+      status: pending.kind,
+      date: new Date().toLocaleString('ru-RU')
+    });
+    try { localStorage.setItem(REC_KEY, JSON.stringify(list)); } catch (e) {}
+
+    pending = null;
+    formEl.hidden = true;
+    renderRecords();
+    msgEl.textContent += ' Результат записан в таблицу рекордов.';
+  }
+
+  document.getElementById('newGameBtn').addEventListener('click', newGame);
+  document.getElementById('saveBtn').addEventListener('click', saveRecord);
+  document.getElementById('skipBtn').addEventListener('click', () => {
+    formEl.hidden = true;
+    pending = null;
+  });
+  nameInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') saveRecord();
+  });
+  hintsEl.addEventListener('change', render);
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    if (confirm('Удалить все записи таблицы рекордов?')) {
+      try { localStorage.removeItem(REC_KEY); } catch (e) {}
+      renderRecords();
+    }
+  });
+
+  buildBoard();
+  newGame();
+  renderRecords();
+})();
+</script>
+</body>
+</html>
